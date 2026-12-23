@@ -1,0 +1,13 @@
+private/
+*.xls*
+*.csv
+*.zip
+*.log
+*.db
+*.sqlite*
+.env*
+.venv/
+__pycache__/
+*.pyc
+.idea/
+.vscode/settings.json
