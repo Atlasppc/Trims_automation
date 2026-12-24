@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-import run
+from app.engine import run
 
 
 class Runner(unittest.TestCase):

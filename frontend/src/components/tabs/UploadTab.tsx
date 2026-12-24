@@ -3,6 +3,13 @@ import { FileText, LoaderCircle, Upload } from "lucide-react";
 import { uploadFile } from "../../lib/api";
 import type { Role, SourceStatus } from "../../lib/types";
 
+const ROLE_ACCEPT: Record<Role, string> = {
+  meeting: ".xlsx",
+  bom: ".xlsb",
+  master: ".xlsb",
+  plan: ".xlsb",
+};
+
 interface UploadTabProps {
   role: Role;
   onStatus: (status: SourceStatus) => void;
@@ -56,7 +63,7 @@ export default function UploadTab({ role, onStatus }: UploadTabProps) {
           ref={inputRef}
           id={`upload-input-${role}`}
           type="file"
-          accept=".xlsx,.csv,.docx,.pdf"
+          accept={ROLE_ACCEPT[role]}
           aria-label="Upload file"
           className="sr-only"
           onChange={(event) => {

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import AgentSummaryPanel from "../components/AgentSummary";
+import TrimsReport from "../components/TrimsReport";
 import SourceCard from "../components/SourceCard";
 import { getStatuses, getSummary, refreshSources } from "../lib/api";
 import type { AgentSummary as AgentSummaryData, Role, SourceStatus } from "../lib/types";
 
 const SOURCES: { role: Role; title: string }[] = [
-  { role: "factory_plan", title: "Factory Plan" },
   { role: "meeting", title: "Meeting File" },
-  { role: "trims", title: "Trims File" },
+  { role: "bom", title: "BOM" },
+  { role: "master", title: "Master" },
+  { role: "plan", title: "Factory Plan" },
 ];
 
 function errorMessage(cause: unknown) {
@@ -22,6 +24,7 @@ export default function Dashboard() {
   const [summary, setSummary] = useState<AgentSummaryData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [trimsRefreshSignal, setTrimsRefreshSignal] = useState(0);
 
   const loadSummary = useCallback(async () => {
     try {
@@ -52,6 +55,7 @@ export default function Dashboard() {
     try {
       setStatuses(await refreshSources());
       await loadSummary();
+      setTrimsRefreshSignal((current) => current + 1);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -139,6 +143,14 @@ export default function Dashboard() {
           loading={loading}
           onRefresh={() => void refreshAll()}
         />
+      </section>
+
+      <section
+        aria-labelledby="trims-report-heading"
+        className="mt-6 motion-safe:animate-rise"
+        style={{ animationDelay: "280ms" }}
+      >
+        <TrimsReport refreshSignal={trimsRefreshSignal} />
       </section>
     </>
   );

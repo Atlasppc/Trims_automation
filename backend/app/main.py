@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.agent import router as agent_router
+from app.api.engine import router as engine_router
 from app.api.sources import router as sources_router
 from app.api.upload import router as upload_router
 from app.core.config import get_settings
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
     application.include_router(upload_router)
     application.include_router(sources_router)
     application.include_router(agent_router)
+    application.include_router(engine_router)
     application.state.drive_fetcher = DriveFetcher(
         httpx.AsyncClient(), settings.google_api_key, settings.max_upload_bytes
     )

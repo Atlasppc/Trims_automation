@@ -6,3 +6,4 @@ dist/
 .venv/
 *.pyc
 .superpowers/
+.Trims_IDE/

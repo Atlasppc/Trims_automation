@@ -2,7 +2,7 @@
 
 import argparse, json, csv, io, os, zipfile, tempfile
 from pathlib import Path
-from trims import ingest, report, view
+from .trims import ingest, report, view
 
 
 def automatic(meeting, bom, master, plan, as_of=None, forecast_weeks=1):

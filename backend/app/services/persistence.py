@@ -1,11 +1,11 @@
-from dataclasses import asdict
+import base64
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
 import httpx
 
 from app.core.config import Settings
-from app.services.parsers import ParsedDocument
 from app.services.store import SourceSnapshot
 
 
@@ -45,7 +45,7 @@ class SupabaseRepository:
             "location": snapshot.location,
             "last_synced": snapshot.last_synced.isoformat() if snapshot.last_synced else None,
             "last_error": snapshot.last_error,
-            "document": asdict(snapshot.document) if snapshot.document else None,
+            "data": base64.b64encode(snapshot.data).decode("ascii") if snapshot.data else None,
         }
         response = self._http.post(
             f"{self._base_url}/rest/v1/source_snapshots",
@@ -65,14 +65,14 @@ class SupabaseRepository:
         return [self._to_snapshot(row) for row in response.json()]
 
     def _to_snapshot(self, row: dict[str, Any]) -> SourceSnapshot:
-        document = row.get("document")
+        data = row.get("data")
         last_synced = row.get("last_synced")
         return SourceSnapshot(
             role=row["role"],
             source_kind=row["source_kind"],
             location=row["location"],
             last_synced=datetime.fromisoformat(last_synced) if last_synced else None,
-            document=ParsedDocument(**document) if document else None,
+            data=base64.b64decode(data) if data else None,
             last_error=row.get("last_error"),
         )
 

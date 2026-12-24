@@ -19,9 +19,10 @@ const TABS: { id: TabId; label: string; Icon: typeof Upload }[] = [
 ];
 
 const ROLE_ICONS = {
-  factory_plan: FileText,
   meeting: MessageSquare,
-  trims: Package,
+  bom: Package,
+  master: FileText,
+  plan: FileText,
 } as const;
 
 function prefersReducedMotion() {

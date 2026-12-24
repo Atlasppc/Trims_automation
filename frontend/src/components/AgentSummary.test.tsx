@@ -3,9 +3,9 @@ import AgentSummary from "./AgentSummary";
 
 test("lists missing roles", () => {
   render(<AgentSummary loading={false} onRefresh={() => {}}
-    summary={{ documents_present: ["trims"], missing: ["factory_plan", "meeting"], highlights: [], totals: {} }} />);
-  expect(screen.getByText(/factory_plan/)).toBeInTheDocument();
-  expect(screen.getByText(/meeting/)).toBeInTheDocument();
+    summary={{ documents_present: ["meeting"], missing: ["bom", "master"], highlights: [], totals: {} }} />);
+  expect(screen.getByText(/bom/)).toBeInTheDocument();
+  expect(screen.getByText(/master/)).toBeInTheDocument();
 });
 
 test("shows empty state without summary", () => {

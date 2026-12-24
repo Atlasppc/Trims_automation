@@ -1,5 +1,5 @@
 import unittest, json
-from trims import report, view
+from app.engine.trims import report, view
 
 
 def sample(code="SWR"):

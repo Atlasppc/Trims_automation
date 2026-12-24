@@ -1,8 +1,0 @@
-{
-  "version":"0.2.0",
-  "configurations":[
-    {"name":"Trims • Verify snapshot","type":"debugpy","request":"launch","program":"${workspaceFolder}/run.py","args":["verify"],"cwd":"${workspaceFolder}","console":"integratedTerminal","justMyCode":true},
-    {"name":"Trims • Run once","type":"debugpy","request":"launch","program":"${workspaceFolder}/run.py","args":["once","--folder","${input:sourceFolder}"],"cwd":"${workspaceFolder}","console":"integratedTerminal","justMyCode":true}
-  ],
-  "inputs":[{"id":"sourceFolder","type":"promptString","description":"Absolute path of your live workbook folder"}]
-}

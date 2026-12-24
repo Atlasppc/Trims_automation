@@ -3,7 +3,7 @@
 import datetime as dt, json, hashlib, re, io, math
 from collections import defaultdict, Counter
 from pathlib import Path
-from achievement import assess, summarize, rank
+from .achievement import assess, summarize, rank
 from pyxlsb import open_workbook
 from openpyxl import load_workbook
 

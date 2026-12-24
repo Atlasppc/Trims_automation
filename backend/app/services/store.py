@@ -6,14 +6,21 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
-from app.services.parsers import ParsedDocument, Role
-
 if TYPE_CHECKING:
     from app.services.persistence import SnapshotRepository
 
 SourceKind = Literal["upload", "drive", "onedrive"]
 
-ALL_ROLES: tuple[Role, ...] = ("factory_plan", "meeting", "trims")
+Role = Literal["meeting", "bom", "master", "plan"]
+
+ALL_ROLES: tuple[Role, ...] = ("meeting", "bom", "master", "plan")
+
+ALLOWED_EXTENSIONS: dict[Role, tuple[str, ...]] = {
+    "meeting": (".xlsx",),
+    "bom": (".xlsb",),
+    "master": (".xlsb",),
+    "plan": (".xlsb",),
+}
 
 
 @dataclass
@@ -22,7 +29,7 @@ class SourceSnapshot:
     source_kind: SourceKind
     location: str
     last_synced: datetime | None
-    document: ParsedDocument | None
+    data: bytes | None
     last_error: str | None
 
 
@@ -78,7 +85,7 @@ class SourceStore:
                 source_kind=snapshot.source_kind,
                 location=snapshot.location,
                 last_synced=snapshot.last_synced,
-                has_document=snapshot.document is not None,
+                has_document=snapshot.data is not None,
                 last_error=snapshot.last_error,
             )
         return result

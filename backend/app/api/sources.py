@@ -1,3 +1,4 @@
+import os
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Callable
@@ -5,14 +6,13 @@ from typing import Callable
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.services.parsers import ParsedDocument, ParseError, Role, UnsupportedFileError, parse_document
 from app.services.remote import (
     RemoteFetcher,
     RemoteFile,
     extract_drive_file_id,
     extract_onedrive_share_url,
 )
-from app.services.store import ALL_ROLES, SourceKind, SourceSnapshot, SourceStatus, store
+from app.services.store import ALLOWED_EXTENSIONS, ALL_ROLES, Role, SourceKind, SourceSnapshot, SourceStatus, store
 
 router = APIRouter()
 
@@ -29,12 +29,11 @@ class SourceLink(BaseModel):
     link: str
 
 
-def _parse_first(role: Role, files: list[RemoteFile]) -> ParsedDocument | None:
+def _find_file(role: Role, files: list[RemoteFile]) -> RemoteFile | None:
     for file in files:
-        try:
-            return parse_document(role, file.name, file.data)
-        except (UnsupportedFileError, ParseError):
-            continue
+        suffix = os.path.splitext(file.name)[1].lower()
+        if suffix in ALLOWED_EXTENSIONS[role]:
+            return file
     return None
 
 
@@ -47,7 +46,7 @@ def _record_error(role: Role, source_kind: SourceKind, link: str, exc: Exception
                 source_kind=source_kind,
                 location=link,
                 last_synced=None,
-                document=None,
+                data=None,
                 last_error=str(exc),
             )
         )
@@ -66,9 +65,9 @@ async def _sync_source(
         raise HTTPException(status_code=422, detail=f"{link}: unsupported link")
     try:
         files = await fetcher.fetch(link)
-        parsed = _parse_first(role, files)
-        if parsed is None:
-            raise ParseError(f"{link}: no supported file found")
+        found = _find_file(role, files)
+        if found is None:
+            raise ValueError(f"{link}: no supported file found for role {role}")
     except Exception as exc:
         _record_error(role, source_kind, link, exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -78,7 +77,7 @@ async def _sync_source(
             source_kind=source_kind,
             location=link,
             last_synced=datetime.now(timezone.utc),
-            document=parsed,
+            data=found.data,
             last_error=None,
         )
     )
@@ -99,7 +98,9 @@ async def connect_onedrive(request: Request, body: SourceLink) -> SourceStatus:
 async def refresh_sources(request: Request) -> dict[Role, SourceStatus]:
     for role in ALL_ROLES:
         snapshot = store.get(role)
-        if snapshot is None or snapshot.source_kind == "upload":
+        if snapshot is None or snapshot.data is None:
+            continue
+        if snapshot.source_kind == "upload":
             continue
         fetcher = (
             request.app.state.drive_fetcher

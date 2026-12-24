@@ -4,10 +4,10 @@ from app.services.store import SourceSnapshot, SourceStore
 
 def test_in_memory_repository_round_trips():
     repo = InMemoryRepository()
-    snap = SourceSnapshot(role="trims", source_kind="upload", location="t.csv",
-                          last_synced=None, document=None, last_error=None)
+    snap = SourceSnapshot(role="meeting", source_kind="upload", location="meeting.xlsx",
+                          last_synced=None, data=b"hello", last_error=None)
     repo.save(snap)
-    assert repo.load_all()[0].role == "trims"
+    assert repo.load_all()[0].role == "meeting"
 
 class _BrokenRepository:
     def save(self, snapshot):
@@ -18,8 +18,8 @@ class _BrokenRepository:
 
 def test_store_survives_repository_load_failure(capsys):
     store = SourceStore(_BrokenRepository())
-    assert store.get("trims") is None
-    assert set(store.statuses().keys()) == {"factory_plan", "meeting", "trims"}
+    assert store.get("meeting") is None
+    assert set(store.statuses().keys()) == {"meeting", "bom", "master", "plan"}
     assert "boom" in capsys.readouterr().out
 
 def test_build_repository_without_supabase_env_stays_in_memory(monkeypatch):

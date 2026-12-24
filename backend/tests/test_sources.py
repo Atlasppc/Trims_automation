@@ -14,34 +14,34 @@ class FakeFetcher:
 
 @pytest.fixture(autouse=True)
 def wire_fakes():
-    app.state.drive_fetcher = FakeFetcher(files=[RemoteFile("plan.csv", b"line,qty\nA,1\n")])
-    app.state.onedrive_fetcher = FakeFetcher(files=[RemoteFile("trims.csv", b"model,trim\nX1,base\n")])
+    app.state.drive_fetcher = FakeFetcher(files=[RemoteFile("meeting.xlsx", b"hello")])
+    app.state.onedrive_fetcher = FakeFetcher(files=[RemoteFile("plan.xlsb", b"data")])
     yield
 
 def test_drive_link_populates_source():
     client = TestClient(app)
-    response = client.post("/api/sources/drive", json={"role": "factory_plan", "link": "https://drive.google.com/file/d/abc123/view"})
+    response = client.post("/api/sources/drive", json={"role": "meeting", "link": "https://drive.google.com/file/d/abc123/view"})
     assert response.status_code == 200
     assert response.json()["source_kind"] == "drive"
 
 def test_onedrive_folder_populates_source():
     client = TestClient(app)
-    response = client.post("/api/sources/onedrive", json={"role": "trims", "link": "https://1drv.ms/u/s!xyz"})
+    response = client.post("/api/sources/onedrive", json={"role": "plan", "link": "https://1drv.ms/u/s!xyz"})
     assert response.status_code == 200
 
 def test_invalid_link_is_422():
     client = TestClient(app)
-    response = client.post("/api/sources/drive", json={"role": "trims", "link": "not-a-link"})
+    response = client.post("/api/sources/drive", json={"role": "meeting", "link": "not-a-link"})
     assert response.status_code == 422
 
 def test_fetch_failure_is_502_and_keeps_previous_snapshot():
     client = TestClient(app)
-    client.post("/api/sources/drive", json={"role": "factory_plan", "link": "https://drive.google.com/file/d/abc123/view"})
-    before = client.get("/api/sources/status").json()["factory_plan"]["last_synced"]
+    client.post("/api/sources/drive", json={"role": "meeting", "link": "https://drive.google.com/file/d/abc123/view"})
+    before = client.get("/api/sources/status").json()["meeting"]["last_synced"]
     app.state.drive_fetcher = FakeFetcher(error=RuntimeError("expired"))
-    response = client.post("/api/sources/drive", json={"role": "factory_plan", "link": "https://drive.google.com/file/d/abc123/view"})
+    response = client.post("/api/sources/drive", json={"role": "meeting", "link": "https://drive.google.com/file/d/abc123/view"})
     assert response.status_code == 502
-    after = client.get("/api/sources/status").json()["factory_plan"]
+    after = client.get("/api/sources/status").json()["meeting"]
     assert after["last_synced"] == before
     assert after["last_error"] == "expired"
 

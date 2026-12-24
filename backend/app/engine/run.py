@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 from zipfile import ZipFile
 
-from refresh import from_folder, save
+from .refresh import from_folder, save
 
 ROOT = Path(__file__).resolve().parent
 PRIVATE = ROOT / "private"

@@ -1,6 +1,6 @@
 import unittest
-from trims import report, view
-from test_core import sample
+from app.engine.trims import report, view
+from test_engine_core import sample
 
 
 def row(s):
