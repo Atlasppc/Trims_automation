@@ -46,3 +46,8 @@ def upload_source(store: UserStore, role: Role = Form(...), file: UploadFile = F
         )
     )
     return store.role_status(role)
+
+
+def accept_snapshot(store: SourceStore, snapshot: SourceSnapshot, max_bytes: int) -> None:
+    """Store an uploaded source snapshot. Parsing/validation happens elsewhere."""
+    store.set_snapshot(snapshot)
