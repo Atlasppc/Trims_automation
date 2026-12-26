@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.agent import router as agent_router
 from app.api.engine import router as engine_router
 from app.api.trims_receipts import router as trims_receipts_router
+from app.api.tracker import router as tracker_router
 from app.api.sources import router as sources_router
 from app.api.upload import router as upload_router
 from app.core.config import get_settings
@@ -37,6 +38,8 @@ def create_app() -> FastAPI:
     application.include_router(agent_router)
     application.include_router(engine_router)
     application.include_router(trims_receipts_router)
+    application.include_router(tracker_router)
+    application.state.tracker_states = {}
     application.state.drive_fetcher = DriveFetcher(
         httpx.AsyncClient(), settings.google_api_key, settings.max_upload_bytes
     )

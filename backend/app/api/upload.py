@@ -45,4 +45,4 @@ def upload_source(store: UserStore, role: Role = Form(...), file: UploadFile = F
             last_error=None,
         )
     )
-    return store.statuses()[role]
+    return store.role_status(role)

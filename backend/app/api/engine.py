@@ -9,7 +9,9 @@ from starlette.responses import FileResponse
 
 from app.engine.refresh import save, view
 from app.engine.trims import articles
-from app.api.deps import UserEngine
+from app.engine.tracker import enrich
+from app.services import alert_history
+from app.api.deps import UserEngine, UserStore
 
 router = APIRouter()
 
@@ -81,7 +83,7 @@ def trims_export(engine_service: UserEngine) -> FileResponse:
 
 
 @router.get("/api/trims/articles")
-def trims_articles(request: Request, engine_service: UserEngine) -> dict[str, Any]:
+def trims_articles(request: Request, engine_service: UserEngine, store: UserStore) -> dict[str, Any]:
     snapshot = engine_service.get_snapshot()
     if snapshot is None:
         return {"articles": [], "as_of": None, "version": None}
@@ -94,4 +96,10 @@ def trims_articles(request: Request, engine_service: UserEngine) -> dict[str, An
     by_article = {}
     for rec in receipts:
         by_article.setdefault(rec["article_id"], []).append(rec)
-    return {"articles": articles(snapshot, by_article), "as_of": status["as_of"], "version": status["version"]}
+    hist = store.get("history")
+    _rows, overrides = alert_history.load_history(hist.data if hist else None)
+    return {
+        "articles": enrich(articles(snapshot, by_article), status["as_of"], overrides),
+        "as_of": status["as_of"],
+        "version": status["version"],
+    }

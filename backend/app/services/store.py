@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 SourceKind = Literal["upload", "drive", "onedrive"]
 
-Role = Literal["meeting", "bom", "master", "plan"]
+Role = Literal["meeting", "bom", "master", "plan", "history"]
 
 ALL_ROLES: tuple[Role, ...] = ("meeting", "bom", "master", "plan")
 
@@ -22,6 +22,7 @@ ALLOWED_EXTENSIONS: dict[Role, tuple[str, ...]] = {
     "bom": (".xlsb",),
     "master": (".xlsb",),
     "plan": (".xlsb",),
+    "history": (".xlsx",),
 }
 
 
@@ -87,29 +88,28 @@ class SourceStore:
     def get(self, role: Role) -> SourceSnapshot | None:
         return self._snapshots.get(role)
 
-    def statuses(self) -> dict[Role, SourceStatus]:
-        result: dict[Role, SourceStatus] = {}
-        for role in ALL_ROLES:
-            snapshot = self._snapshots.get(role)
-            if snapshot is None:
-                result[role] = SourceStatus(
-                    role=role,
-                    source_kind=None,
-                    location=None,
-                    last_synced=None,
-                    has_document=False,
-                    last_error=None,
-                )
-                continue
-            result[role] = SourceStatus(
+    def role_status(self, role: Role) -> SourceStatus:
+        snapshot = self._snapshots.get(role)
+        if snapshot is None:
+            return SourceStatus(
                 role=role,
-                source_kind=snapshot.source_kind,
-                location=snapshot.location,
-                last_synced=snapshot.last_synced,
-                has_document=snapshot.data is not None,
-                last_error=snapshot.last_error,
+                source_kind=None,
+                location=None,
+                last_synced=None,
+                has_document=False,
+                last_error=None,
             )
-        return result
+        return SourceStatus(
+            role=role,
+            source_kind=snapshot.source_kind,
+            location=snapshot.location,
+            last_synced=snapshot.last_synced,
+            has_document=snapshot.data is not None,
+            last_error=snapshot.last_error,
+        )
+
+    def statuses(self) -> dict[Role, SourceStatus]:
+        return {role: self.role_status(role) for role in ALL_ROLES}
 
     def clear(self) -> None:
         self._snapshots.clear()

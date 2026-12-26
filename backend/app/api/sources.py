@@ -83,7 +83,7 @@ async def _sync_source(
             last_error=None,
         )
     )
-    return store.statuses()[role]
+    return store.role_status(role)
 
 
 @router.post("/api/sources/drive")
