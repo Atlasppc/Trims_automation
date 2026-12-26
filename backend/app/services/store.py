@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from threading import Lock
+from threading import Lock, RLock
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
+
+from app.services.alert_history import load_history
 
 if TYPE_CHECKING:
     from app.services.engine_service import TrimsEngineService
@@ -45,6 +47,12 @@ class SourceStatus(BaseModel):
     last_error: str | None
 
 
+@dataclass(frozen=True)
+class HistoryState:
+    rows: list[dict[str, str]]
+    overrides: dict[str, str]
+
+
 class SessionRegistry:
     def __init__(self, repository: SnapshotRepository | None = None) -> None:
         self.repository = repository
@@ -78,12 +86,32 @@ class SourceStore:
         except Exception as exc:
             print(f"Warning: could not load snapshots from repository: {exc}")
             snapshots = []
-        self._snapshots = {snapshot.role: snapshot for snapshot in snapshots}
+        self._snapshots = {s.role: s for s in snapshots if s.role in ALL_ROLES or s.role == 'history'}
+        self.lock = RLock()
+        self.history = HistoryState([], {})
+        history_snapshot = self._snapshots.get('history')
+        if history_snapshot is not None and history_snapshot.data:
+            try:
+                self.history = HistoryState(*load_history(history_snapshot.data))
+            except Exception as exc:
+                print(f"Warning: could not load history snapshot: {exc}")
 
-    def set_snapshot(self, snapshot: SourceSnapshot) -> None:
-        self._snapshots[snapshot.role] = snapshot
+    def set_snapshot(self, snapshot: SourceSnapshot) -> HistoryState | None:
+        if snapshot.role == 'history':
+            if not snapshot.data:
+                raise ValueError('Empty history workbook')
+            state = HistoryState(*load_history(snapshot.data))
+            with self.lock:
+                self.history = state
+                self._snapshots['history'] = snapshot
+            if self._repository is not None:
+                self._repository.save(self._user_id, snapshot)
+            return state
+        with self.lock:
+            self._snapshots[snapshot.role] = snapshot
         if self._repository is not None:
             self._repository.save(self._user_id, snapshot)
+        return None
 
     def get(self, role: Role) -> SourceSnapshot | None:
         return self._snapshots.get(role)
@@ -109,7 +137,13 @@ class SourceStore:
         )
 
     def statuses(self) -> dict[Role, SourceStatus]:
-        return {role: self.role_status(role) for role in ALL_ROLES}
+        result = {role: self.role_status(role) for role in ALL_ROLES}
+        history = self.role_status('history')
+        if history.has_document:
+            result['history'] = history
+        return result
 
     def clear(self) -> None:
-        self._snapshots.clear()
+        with self.lock:
+            self._snapshots.clear()
+            self.history = HistoryState([], {})
