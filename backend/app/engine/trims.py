@@ -729,6 +729,15 @@ def coverage_for_article(matches, bom_header, receipts, ordered_qty=None):
     return {"status": overall, "groups": groups, "group_count": len(groups)}
 
 
+def week_month(value):
+    """Monday week start and month of that Monday, for an ISO date."""
+    if not value:
+        return None, None
+    day = dt.date.fromisoformat(value)
+    start = day - dt.timedelta(days=day.weekday())
+    return start.isoformat(), start.isoformat()[:7]
+
+
 def articles(snapshot, receipts_by_article=None, as_of=None):
     as_of_date = as_of_ist(as_of)
     meeting_rows, bom, masters, _plan = snapshot
@@ -823,6 +832,8 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
 
         pp_iso = iso(r.get(0))
         ex_iso = iso(r.get(5))
+        pp_week, pp_month = week_month(pp_iso)
+        ex_week, ex_month = week_month(ex_iso)
         pp_date = as_of_ist(pp_iso) if pp_iso else None
         ex_date = as_of_ist(ex_iso) if ex_iso else None
         days = (as_of_date - pp_date).days if pp_date else None
@@ -849,9 +860,13 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
                 "colour": r.get(16),
                 "article": r.get(19),
                 "process": r.get(20),
-                "pp": iso(r.get(0)),
-                "ex": iso(r.get(5)),
-                "ex_factory": iso(r.get(5)),
+                "pp": pp_iso,
+                "pp_week": pp_week,
+                "pp_month": pp_month,
+                "ex": ex_iso,
+                "ex_week": ex_week,
+                "ex_month": ex_month,
+                "ex_factory": ex_iso,
                 "ordered": ordered_n,
                 "wh_qty": wh_qty,
                 "wh_plan": wh_qty,

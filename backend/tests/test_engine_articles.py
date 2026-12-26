@@ -124,6 +124,30 @@ def test_each_article_carries_bom_match_and_master_match():
     assert "article_bom_review" in rows["POAMB"]["warnings"]
 
 
+def test_each_article_carries_monday_week_and_month_for_pp_and_ex():
+    row = _meeting_row(3)
+    row[1][0] = "15-12-2026"  # Tuesday -> Monday 2026-12-14
+    row[1][5] = "02-01-2027"  # Saturday -> Monday 2026-12-28, month 2026-12
+    snap = _snapshot(meeting_rows=[row])
+    a = articles(snap)[0]
+    assert a["pp"] == "2026-12-15"
+    assert a["pp_week"] == "2026-12-14"
+    assert a["pp_month"] == "2026-12"
+    assert a["ex"] == "2027-01-02"
+    assert a["ex_week"] == "2026-12-28"
+    assert a["ex_month"] == "2026-12"
+
+
+def test_missing_dates_have_no_week_or_month():
+    row = _meeting_row(3)
+    row[1][0] = None
+    row[1][5] = None
+    snap = _snapshot(meeting_rows=[row])
+    a = articles(snap)[0]
+    assert a["pp_week"] is None and a["pp_month"] is None
+    assert a["ex_week"] is None and a["ex_month"] is None
+
+
 def test_article_id_is_stable_across_calls():
     snap = _snapshot()
     a1 = articles(snap)
