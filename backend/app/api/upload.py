@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.core.config import get_settings
-from app.services.store import ALLOWED_EXTENSIONS, Role, SourceSnapshot, SourceStatus, store
+from app.api.deps import UserStore
+from app.services.store import ALLOWED_EXTENSIONS, Role, SourceSnapshot, SourceStatus
 
 router = APIRouter()
 
@@ -12,12 +13,12 @@ _CHUNK_SIZE = 1024 * 1024
 
 
 @router.get("/api/sources/status")
-def sources_status() -> dict[Role, SourceStatus]:
+def sources_status(store: UserStore) -> dict[Role, SourceStatus]:
     return store.statuses()
 
 
 @router.post("/api/upload")
-def upload_source(role: Role = Form(...), file: UploadFile = File(...)) -> SourceStatus:
+def upload_source(store: UserStore, role: Role = Form(...), file: UploadFile = File(...)) -> SourceStatus:
     settings = get_settings()
     filename = file.filename or ""
     suffix = os.path.splitext(filename)[1].lower()

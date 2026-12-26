@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from threading import Lock
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
+    from app.services.engine_service import TrimsEngineService
     from app.services.persistence import SnapshotRepository
 
 SourceKind = Literal["upload", "drive", "onedrive"]
@@ -42,17 +44,36 @@ class SourceStatus(BaseModel):
     last_error: str | None
 
 
-class SourceStore:
+class SessionRegistry:
     def __init__(self, repository: SnapshotRepository | None = None) -> None:
-        self._repository: SnapshotRepository | None = None
-        self._snapshots: dict[Role, SourceSnapshot] = {}
-        if repository is not None:
-            self.configure(repository)
+        self.repository = repository
+        self.lock = Lock()
+        self.stores: dict[str, SourceStore] = {}
+        self.engines: dict[str, TrimsEngineService] = {}
 
-    def configure(self, repository: SnapshotRepository) -> None:
+
+class SourceStore:
+    sessions = SessionRegistry()
+
+    @classmethod
+    def configure(cls, repository: SnapshotRepository) -> SessionRegistry:
+        sessions = SessionRegistry(repository)
+        cls.sessions = sessions
+        return sessions
+
+    @classmethod
+    def for_user(cls, user_id: str, sessions: SessionRegistry | None = None) -> SourceStore:
+        sessions = sessions or cls.sessions
+        with sessions.lock:
+            if user_id not in sessions.stores:
+                sessions.stores[user_id] = cls(user_id, sessions.repository)
+            return sessions.stores[user_id]
+
+    def __init__(self, user_id: str, repository: SnapshotRepository | None = None) -> None:
+        self._user_id = user_id
         self._repository = repository
         try:
-            snapshots = repository.load_all()
+            snapshots = repository.load_all(user_id) if repository is not None else []
         except Exception as exc:
             print(f"Warning: could not load snapshots from repository: {exc}")
             snapshots = []
@@ -61,7 +82,7 @@ class SourceStore:
     def set_snapshot(self, snapshot: SourceSnapshot) -> None:
         self._snapshots[snapshot.role] = snapshot
         if self._repository is not None:
-            self._repository.save(snapshot)
+            self._repository.save(self._user_id, snapshot)
 
     def get(self, role: Role) -> SourceSnapshot | None:
         return self._snapshots.get(role)
@@ -92,6 +113,3 @@ class SourceStore:
 
     def clear(self) -> None:
         self._snapshots.clear()
-
-
-store = SourceStore()

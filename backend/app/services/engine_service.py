@@ -6,7 +6,7 @@ import hashlib
 import uuid
 from typing import Any
 
-from app.services.store import SourceStore
+from app.services.store import SessionRegistry, SourceStore
 
 from app.engine.trims import ingest, report
 
@@ -27,10 +27,20 @@ class EngineJob:
 
 
 class TrimsEngineService:
+    @classmethod
+    def for_user(cls, user_id: str, sessions: SessionRegistry | None = None) -> TrimsEngineService:
+        sessions = sessions or SourceStore.sessions
+        store = SourceStore.for_user(user_id, sessions)
+        with sessions.lock:
+            if user_id not in sessions.engines:
+                sessions.engines[user_id] = cls(store)
+            return sessions.engines[user_id]
+
     def __init__(self, source_store: SourceStore) -> None:
         self._store = source_store
         self._version: tuple[str, str, str, str] | None = None
         self._data: dict[str, Any] | None = None
+        self._snapshot: tuple | None = None
         self._as_of: dt.date | None = None
         self._error: str | None = None
         self._jobs: dict[str, EngineJob] = {}
@@ -68,6 +78,7 @@ class TrimsEngineService:
         except Exception as exc:
             self._error = str(exc)
             raise
+        self._snapshot = snapshot
         self._version = version
         self._data = data
         self._as_of = today
@@ -75,6 +86,9 @@ class TrimsEngineService:
 
     def get_data(self) -> dict[str, Any] | None:
         return self._data
+
+    def get_snapshot(self) -> tuple | None:
+        return self._snapshot
 
     def status(self) -> dict[str, Any]:
         return {

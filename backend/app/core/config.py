@@ -13,11 +13,13 @@ class Settings:
     ms_client_secret: str | None = None
     ms_tenant_id: str | None = None
     poll_interval_seconds: int = 300
+    atlas_service_key: str = ""
 
 
 def get_settings() -> Settings:
     defaults = Settings()
     return Settings(
+        atlas_service_key=os.environ.get("ATLAS_SERVICE_KEY", ""),
         frontend_origin=os.environ.get("FRONTEND_ORIGIN", defaults.frontend_origin),
         max_upload_bytes=int(os.environ.get("MAX_UPLOAD_BYTES", defaults.max_upload_bytes)),
         supabase_url=os.environ.get("SUPABASE_URL"),

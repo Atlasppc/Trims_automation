@@ -4,6 +4,34 @@ import datetime as dt, json, hashlib, re, io, math
 from collections import defaultdict, Counter
 from pathlib import Path
 from .achievement import assess, summarize, rank
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None
+
+def as_of_ist(value=None):
+    if value is None:
+        tz = ZoneInfo('Asia/Kolkata') if ZoneInfo else dt.timezone(dt.timedelta(hours=5, minutes=30))
+        return dt.datetime.now(tz).date()
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    text = str(value).strip()
+    return dt.date.fromisoformat(text)
+
+def age_bucket(days):
+    if days is None:
+        return 'missing_pp'
+    if days <= 7:
+        return '0-7'
+    if days <= 14:
+        return '8-14'
+    if days <= 30:
+        return '15-30'
+    return '31+'
+
 from pyxlsb import open_workbook
 from openpyxl import load_workbook
 
@@ -27,10 +55,17 @@ def iso(x):
         return x.date().isoformat()
     if isinstance(x, dt.date):
         return x.isoformat()
+    text = str(x).strip()
     try:
-        return dt.date.fromisoformat(str(x)).isoformat()
+        return dt.date.fromisoformat(text).isoformat()
     except ValueError:
-        return None
+        pass
+    for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%d.%m.%Y"):
+        try:
+            return dt.datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
 
 
 def days(a, b):
@@ -70,7 +105,7 @@ def binary(file, names=None):
 def ingest(meeting, bom, master, plan):
     book = load_workbook(read(meeting), read_only=True, data_only=True)
     try:
-        rows = book["Sheet1"].iter_rows(values_only=True, max_col=141)
+        rows = book["Sheet1"].iter_rows(values_only=True, max_col=160)
         next(rows)
         head = next(rows)
         for i, v in [
@@ -256,6 +291,10 @@ def master_state(x):
     }.get(text, "unknown")
 
 
+def signature(r, idx):
+    return tuple(norm(r.get(i)) for i in idx)
+
+
 def evidence(item, today):
     required, issued, reserved, received = [
         item.get(i) for i in ("required", "issued", "reserved", "received")
@@ -380,9 +419,6 @@ def report(
             w.append("check_master_match")
         if "/" in k[1] or "+" in k[1]:
             w.append("confirm_order_split")
-
-        def signature(r, idx):
-            return tuple(norm(r.get(i)) for i in idx)
 
         mi = [12, 13, 14, 15, 16, 17]
         bi = [7, 8, 9, 10, 11, 12]
@@ -627,6 +663,234 @@ def report(
         ],
         unmatched_checks=sorted(set(checks) - set(ids)),
     )
+
+
+def coverage_for_article(matches, bom_header, receipts, ordered_qty=None):
+    """Ruling: required trim qty = article ordered (PO qty) when BOM marks group YES;
+    BOM has no per-trim qty column, only YES/required flags - PO qty is the only per-article
+    demand quantity. Cost if wrong: coverage may misreport for trims with non-1:1 consumption,
+    but status is directionally correct. When ordered is missing/0 use presence marker 1.0."""
+    if len(matches) == 0:
+        return None
+    required = {}
+    for z in matches:
+        for i in range(22, 323, 6):
+            if norm(z.get(i)) != "YES":
+                continue
+            name = str(bom_header.get(i) or "").strip()
+            if not name:
+                continue
+            required.setdefault(name, True)
+    received_by_group = {}
+    confirmed_by_group = {}
+    ref_by_group = {}
+    for rec in receipts:
+        g = str(rec.get("trim_group") or "").strip()
+        key = g.lower()
+        received_by_group[key] = received_by_group.get(key, 0.0) + float(rec.get("qty") or 0)
+        if rec.get("confirmed"):
+            confirmed_by_group[key] = True
+        if rec.get("reference"):
+            ref_by_group[key] = rec.get("reference")
+    req_qty_base = float(ordered_qty) if isinstance(ordered_qty, (int, float)) and ordered_qty > 0 else 1.0
+    req_source = "ordered_qty" if req_qty_base != 1.0 or (isinstance(ordered_qty, (int, float)) and ordered_qty > 0) else "presence"
+    groups = []
+    for name in sorted(required.keys(), key=lambda x: x.lower()):
+        key = name.lower()
+        rec_qty = received_by_group.get(key, 0.0)
+        req_qty = req_qty_base
+        if rec_qty <= 0:
+            status = "missing"
+        elif rec_qty < req_qty:
+            status = "partial"
+        else:
+            status = "covered" if rec_qty == req_qty else "over"
+        groups.append({
+            "trim_group": name,
+            "required": req_qty,
+            "required_source": req_source,
+            "received": rec_qty,
+            "reference": ref_by_group.get(key),
+            "confirmed": bool(confirmed_by_group.get(key)),
+            "status": status,
+        })
+    if not groups:
+        overall = None
+    else:
+        statuses = {g["status"] for g in groups}
+        if statuses == {"covered"}:
+            overall = "covered"
+        elif "over" in statuses and statuses <= {"covered", "over"}:
+            overall = "over"
+        elif statuses == {"missing"}:
+            overall = "missing"
+        else:
+            overall = "partial"
+    return {"status": overall, "groups": groups, "group_count": len(groups)}
+
+
+def articles(snapshot, receipts_by_article=None, as_of=None):
+    as_of_date = as_of_ist(as_of)
+    meeting_rows, bom, masters, _plan = snapshot
+    receipts_by_article = receipts_by_article or {}
+    bom_header = bom[0][1] if len(bom) > 0 else {}
+    mi = [12, 13, 14, 15, 16, 17]
+    bi = [7, 8, 9, 10, 11, 12]
+    B = defaultdict(list)
+    for _i, z in bom[2:]:
+        B[(norm(z.get(4)), norm(z.get(6)))].append(z)
+    T = defaultdict(list)
+    for _sheet, rs in masters.items():
+        for _i, z in rs[1:]:
+            T[(norm(z.get(6)), norm(z.get(7)))].append(z)
+    running = [(_i, r) for _i, r in meeting_rows if norm(r.get(1)) == "RUNNING" and r.get(11)]
+    counts = Counter(signature(r, mi) for _i, r in running)
+
+    def num(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return None
+        return v
+
+    rows = []
+    for _i, r in running:
+        k = (norm(r.get(10)), norm(r.get(11)))
+        matches = [z for z in B[k] if signature(z, bi) == signature(r, mi)]
+        ts = T[k]
+        wh_qty = num(r.get(71))
+        warnings = []
+        if len(ts) != 1:
+            warnings.append("check_master_match")
+        if "/" in norm(r.get(11)) or "+" in norm(r.get(11)):
+            warnings.append("confirm_order_split")
+        if counts[signature(r, mi)] > 1:
+            warnings.append("duplicate_meeting_article")
+        if wh_qty is None:
+            warnings.append("check_warehouse_qty")
+        if len(matches) != 1:
+            warnings.append("article_bom_review")
+        packed = num(r.get(140))
+        packed_balance = num(r.get(141))
+        goods_ready = num(r.get(154))
+        shipped = num(r.get(151))
+        issued = num(r.get(55))
+        wh_commit = iso(r.get(53))
+        wh_issue_date = iso(r.get(54))
+        fabric_status = r.get(72)
+        cutting = num(r.get(69))   # BR CUTTING QTY
+        cutting_balance = num(r.get(70))  # BS
+        sewing = num(r.get(86))    # CI STITCHED QTY
+        sewing_balance = num(r.get(87))   # CJ
+        checking_inward = num(r.get(121)) # DR CK INWARD QTY
+        checking = num(r.get(124)) # DU CHECKED QTY
+        checking_balance = num(r.get(125)) # DV
+        ordered_n = num(r.get(17))
+        packed_target = (packed + packed_balance) if (packed is not None and packed_balance is not None) else ordered_n
+
+        def stage_status(qty, target):
+            if qty is None or qty == 0:
+                return "not_started"
+            if target is None:
+                return "in_progress"
+            if qty >= target:
+                return "complete"
+            return "in_progress"
+
+        if packed is None or packed <= 0:
+            discrepancy = {"kind": "ok", "shortfall_qty": None}
+        elif wh_qty is None:
+            discrepancy = {"kind": "missing", "shortfall_qty": packed}
+        elif wh_qty == 0:
+            discrepancy = {"kind": "zero", "shortfall_qty": packed}
+        elif wh_qty < packed:
+            discrepancy = {"kind": "shortfall", "shortfall_qty": packed - wh_qty}
+        else:
+            discrepancy = {"kind": "ok", "shortfall_qty": None}
+
+        stage_cut = stage_status(cutting, ordered_n)
+        stage_sew = stage_status(sewing, ordered_n)
+        stage_chk = stage_status(checking, ordered_n)
+        def packing_readiness():
+            done_target = packed_target if packed_target is not None else ordered_n
+            if packed is not None and done_target is not None and packed >= done_target and packed > 0:
+                return "packed"
+            all_complete = stage_cut == "complete" and stage_sew == "complete" and stage_chk == "complete"
+            if packed is None or packed <= 0:
+                return "ready_to_pack" if all_complete else "not_started"
+            if all_complete and done_target is not None and packed < done_target:
+                return "short"
+            return "in_progress"
+        pr = packing_readiness()
+
+        pp_iso = iso(r.get(0))
+        ex_iso = iso(r.get(5))
+        pp_date = as_of_ist(pp_iso) if pp_iso else None
+        ex_date = as_of_ist(ex_iso) if ex_iso else None
+        days = (as_of_date - pp_date).days if pp_date else None
+        ex_days = (as_of_date - ex_date).days if ex_date else None
+        shipped_done = (shipped is not None and ordered_n is not None and shipped >= ordered_n and ordered_n > 0)
+        ageing = {
+            "days": days,
+            "bucket": age_bucket(days),
+            "ex_days": ex_days,
+            "ex_overdue": bool(ex_date and ex_date < as_of_date and not shipped_done),
+            "shipped": shipped_done,
+        }
+        aid = "|".join(signature(r, mi))
+        coverage = coverage_for_article(matches, bom_header, receipts_by_article.get(aid, []), ordered_n)
+        rows.append(
+            {
+                "id": aid,
+                "buyer": r.get(10),
+                "po": r.get(11),
+                "design_no": r.get(12),
+                "design": r.get(13),
+                "product": r.get(14),
+                "size": r.get(15),
+                "colour": r.get(16),
+                "article": r.get(19),
+                "process": r.get(20),
+                "pp": iso(r.get(0)),
+                "ex": iso(r.get(5)),
+                "ex_factory": iso(r.get(5)),
+                "ordered": ordered_n,
+                "wh_qty": wh_qty,
+                "wh_plan": wh_qty,
+                "wh_commit": wh_commit,
+                "wh_issue_date": wh_issue_date,
+                "issued": issued if issued is not None else 0,
+                "packed": packed,
+                "packed_target": packed_target,
+                "goods_ready": goods_ready,
+                "shipped": shipped,
+                "packing_readiness": pr,
+                "ageing": ageing,
+                "fabric_status": fabric_status,
+                "wh_fabric_refs": {"w": r.get(22), "ac": r.get(28), "ag": r.get(32)},
+                "discrepancy": discrepancy,
+                "cutting": cutting,
+                "cutting_target": ordered_n,
+                "cutting_balance": cutting_balance,
+                "sewing": sewing,
+                "sewing_target": ordered_n,
+                "sewing_balance": sewing_balance,
+                "checking": checking,
+                "checking_inward": checking_inward,
+                "checking_target": ordered_n,
+                "checking_balance": checking_balance,
+                "stages": {
+                    "cutting": {"qty": cutting, "target": ordered_n, "status": stage_status(cutting, ordered_n)},
+                    "sewing": {"qty": sewing, "target": ordered_n, "status": stage_status(sewing, ordered_n)},
+                    "checking": {"qty": checking, "target": ordered_n, "status": stage_status(checking, ordered_n)},
+                },
+                "bom_match": "missing" if len(matches) == 0 else "unique" if len(matches) == 1 else "ambiguous",
+                "bom_rows": len(matches),
+                "master_match": "unique" if len(ts) == 1 else "missing",
+                "coverage": coverage,
+                "warnings": warnings,
+            }
+        )
+    rows.sort(key=lambda r: (r["pp"] is None, r["pp"] or "", r["id"]))
+    return rows
 
 
 def view(result, mode="departments", week=0, location=None, line=None):

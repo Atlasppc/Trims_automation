@@ -10,20 +10,20 @@ from app.services.store import SourceSnapshot
 
 
 class SnapshotRepository(Protocol):
-    def save(self, snapshot: SourceSnapshot) -> None: ...
+    def save(self, user_id: str, snapshot: SourceSnapshot) -> None: ...
 
-    def load_all(self) -> list[SourceSnapshot]: ...
+    def load_all(self, user_id: str) -> list[SourceSnapshot]: ...
 
 
 class InMemoryRepository:
     def __init__(self) -> None:
-        self._snapshots: dict[str, SourceSnapshot] = {}
+        self._snapshots: dict[str, dict[str, SourceSnapshot]] = {}
 
-    def save(self, snapshot: SourceSnapshot) -> None:
-        self._snapshots[snapshot.role] = snapshot
+    def save(self, user_id: str, snapshot: SourceSnapshot) -> None:
+        self._snapshots.setdefault(user_id, {})[snapshot.role] = snapshot
 
-    def load_all(self) -> list[SourceSnapshot]:
-        return list(self._snapshots.values())
+    def load_all(self, user_id: str) -> list[SourceSnapshot]:
+        return list(self._snapshots.get(user_id, {}).values())
 
 
 class SupabaseRepository:
@@ -38,8 +38,9 @@ class SupabaseRepository:
             "Authorization": f"Bearer {self._service_key}",
         }
 
-    def save(self, snapshot: SourceSnapshot) -> None:
+    def save(self, user_id: str, snapshot: SourceSnapshot) -> None:
         payload = {
+            "user_id": user_id,
             "role": snapshot.role,
             "source_kind": snapshot.source_kind,
             "location": snapshot.location,
@@ -48,21 +49,21 @@ class SupabaseRepository:
             "data": base64.b64encode(snapshot.data).decode("ascii") if snapshot.data else None,
         }
         response = self._http.post(
-            f"{self._base_url}/rest/v1/source_snapshots",
-            params={"on_conflict": "role"},
+            f"{self._base_url}/rest/v1/atlas_source_snapshots",
+            params={"on_conflict": "user_id,role"},
             json=payload,
             headers={**self._headers(), "Prefer": "resolution=merge-duplicates"},
         )
         response.raise_for_status()
 
-    def load_all(self) -> list[SourceSnapshot]:
+    def load_all(self, user_id: str) -> list[SourceSnapshot]:
         response = self._http.get(
-            f"{self._base_url}/rest/v1/source_snapshots",
-            params={"select": "*"},
+            f"{self._base_url}/rest/v1/atlas_source_snapshots",
+            params={"select": "*", "user_id": f"eq.{user_id}"},
             headers=self._headers(),
         )
         response.raise_for_status()
-        return [self._to_snapshot(row) for row in response.json()]
+        return [self._to_snapshot(row) for row in response.json() if row.get("user_id") == user_id]
 
     def _to_snapshot(self, row: dict[str, Any]) -> SourceSnapshot:
         data = row.get("data")

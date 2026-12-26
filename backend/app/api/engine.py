@@ -3,31 +3,29 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
 from app.engine.refresh import save, view
-from app.services.engine_service import TrimsEngineService
-from app.services.store import store
+from app.engine.trims import articles
+from app.api.deps import UserEngine
 
 router = APIRouter()
 
-engine_service = TrimsEngineService(store)
-
 
 @router.post("/api/trims/refresh")
-async def refresh_trims() -> dict[str, str]:
+async def refresh_trims(engine_service: UserEngine) -> dict[str, str]:
     return {"job_id": engine_service.submit_refresh()}
 
 
 @router.get("/api/trims/status")
-def trims_status() -> dict[str, Any]:
+def trims_status(engine_service: UserEngine) -> dict[str, Any]:
     return engine_service.status()
 
 
 @router.get("/api/trims/summary")
-def trims_summary(week: int = 0) -> dict[str, Any]:
+def trims_summary(engine_service: UserEngine, week: int = 0) -> dict[str, Any]:
     data = engine_service.get_data()
     if data is None:
         raise HTTPException(status_code=404, detail="no data")
@@ -38,7 +36,7 @@ def trims_summary(week: int = 0) -> dict[str, Any]:
 
 
 @router.get("/api/trims/rows")
-def trims_rows(week: int = 0, mode: str = "departments", location: str | None = None) -> dict[str, Any]:
+def trims_rows(engine_service: UserEngine, week: int = 0, mode: str = "departments", location: str | None = None) -> dict[str, Any]:
     data = engine_service.get_data()
     if data is None:
         raise HTTPException(status_code=404, detail="no data")
@@ -47,7 +45,7 @@ def trims_rows(week: int = 0, mode: str = "departments", location: str | None = 
 
 
 @router.get("/api/trims/detail/{row_id}")
-def trims_detail(row_id: str, sheet: str | None = None, source_row: int | None = None) -> dict[str, Any]:
+def trims_detail(engine_service: UserEngine, row_id: str, sheet: str | None = None, source_row: int | None = None) -> dict[str, Any]:
     data = engine_service.get_data()
     if data is None:
         raise HTTPException(status_code=404, detail="no data")
@@ -63,7 +61,7 @@ def trims_detail(row_id: str, sheet: str | None = None, source_row: int | None =
 
 
 @router.get("/api/trims/export")
-def trims_export() -> FileResponse:
+def trims_export(engine_service: UserEngine) -> FileResponse:
     data = engine_service.get_data()
     if data is None:
         raise HTTPException(status_code=404, detail="no data")
@@ -80,3 +78,20 @@ def trims_export() -> FileResponse:
         filename="trims_result.zip",
         background=BackgroundTask(cleanup),
     )
+
+
+@router.get("/api/trims/articles")
+def trims_articles(request: Request, engine_service: UserEngine) -> dict[str, Any]:
+    snapshot = engine_service.get_snapshot()
+    if snapshot is None:
+        return {"articles": [], "as_of": None, "version": None}
+    status = engine_service.status()
+    user = request.headers.get("X-Atlas-User","").strip()
+    receipts = []
+    reg = getattr(request.app.state, "receipt_registry", None)
+    if reg is not None and user:
+        receipts = reg.for_user(user).list()
+    by_article = {}
+    for rec in receipts:
+        by_article.setdefault(rec["article_id"], []).append(rec)
+    return {"articles": articles(snapshot, by_article), "as_of": status["as_of"], "version": status["version"]}

@@ -12,7 +12,8 @@ from app.services.remote import (
     extract_drive_file_id,
     extract_onedrive_share_url,
 )
-from app.services.store import ALLOWED_EXTENSIONS, ALL_ROLES, Role, SourceKind, SourceSnapshot, SourceStatus, store
+from app.api.deps import UserStore
+from app.services.store import ALLOWED_EXTENSIONS, ALL_ROLES, Role, SourceKind, SourceSnapshot, SourceStatus, SourceStore
 
 router = APIRouter()
 
@@ -37,7 +38,7 @@ def _find_file(role: Role, files: list[RemoteFile]) -> RemoteFile | None:
     return None
 
 
-def _record_error(role: Role, source_kind: SourceKind, link: str, exc: Exception) -> None:
+def _record_error(store: SourceStore, role: Role, source_kind: SourceKind, link: str, exc: Exception) -> None:
     snapshot = store.get(role)
     if snapshot is None:
         store.set_snapshot(
@@ -55,6 +56,7 @@ def _record_error(role: Role, source_kind: SourceKind, link: str, exc: Exception
 
 
 async def _sync_source(
+    store: SourceStore,
     role: Role,
     link: str,
     source_kind: SourceKind,
@@ -69,7 +71,7 @@ async def _sync_source(
         if found is None:
             raise ValueError(f"{link}: no supported file found for role {role}")
     except Exception as exc:
-        _record_error(role, source_kind, link, exc)
+        _record_error(store, role, source_kind, link, exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     store.set_snapshot(
         SourceSnapshot(
@@ -85,17 +87,17 @@ async def _sync_source(
 
 
 @router.post("/api/sources/drive")
-async def connect_drive(request: Request, body: SourceLink) -> SourceStatus:
-    return await _sync_source(body.role, body.link, "drive", request.app.state.drive_fetcher)
+async def connect_drive(request: Request, body: SourceLink, store: UserStore) -> SourceStatus:
+    return await _sync_source(store, body.role, body.link, "drive", request.app.state.drive_fetcher)
 
 
 @router.post("/api/sources/onedrive")
-async def connect_onedrive(request: Request, body: SourceLink) -> SourceStatus:
-    return await _sync_source(body.role, body.link, "onedrive", request.app.state.onedrive_fetcher)
+async def connect_onedrive(request: Request, body: SourceLink, store: UserStore) -> SourceStatus:
+    return await _sync_source(store, body.role, body.link, "onedrive", request.app.state.onedrive_fetcher)
 
 
 @router.post("/api/sources/refresh")
-async def refresh_sources(request: Request) -> dict[Role, SourceStatus]:
+async def refresh_sources(request: Request, store: UserStore) -> dict[Role, SourceStatus]:
     for role in ALL_ROLES:
         snapshot = store.get(role)
         if snapshot is None or snapshot.data is None:
@@ -108,7 +110,7 @@ async def refresh_sources(request: Request) -> dict[Role, SourceStatus]:
             else request.app.state.onedrive_fetcher
         )
         try:
-            await _sync_source(role, snapshot.location, snapshot.source_kind, fetcher)
+            await _sync_source(store, role, snapshot.location, snapshot.source_kind, fetcher)
         except HTTPException:
             continue
     return store.statuses()

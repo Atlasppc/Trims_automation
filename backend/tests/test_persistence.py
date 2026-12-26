@@ -6,18 +6,18 @@ def test_in_memory_repository_round_trips():
     repo = InMemoryRepository()
     snap = SourceSnapshot(role="meeting", source_kind="upload", location="meeting.xlsx",
                           last_synced=None, data=b"hello", last_error=None)
-    repo.save(snap)
-    assert repo.load_all()[0].role == "meeting"
+    repo.save('alice', snap)
+    assert repo.load_all('alice')[0].role == "meeting"
 
 class _BrokenRepository:
-    def save(self, snapshot):
+    def save(self, user_id, snapshot):
         pass
 
-    def load_all(self):
+    def load_all(self, user_id):
         raise RuntimeError("boom")
 
 def test_store_survives_repository_load_failure(capsys):
-    store = SourceStore(_BrokenRepository())
+    store = SourceStore('alice', _BrokenRepository())
     assert store.get("meeting") is None
     assert set(store.statuses().keys()) == {"meeting", "bom", "master", "plan"}
     assert "boom" in capsys.readouterr().out
