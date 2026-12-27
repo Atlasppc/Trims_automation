@@ -102,6 +102,19 @@ def binary(file, names=None):
     return sheets
 
 
+def _meeting_row(values):
+    row = dict(enumerate(values))
+    for col in (17, 69, 86, 140, 151):
+        value = row.get(col)
+        if isinstance(value, str):
+            try:
+                value = float(value.strip())
+            except ValueError:
+                value = None
+        row[col] = value if type(value) in (int, float) and math.isfinite(value) else None
+    return row
+
+
 def ingest(meeting, bom, master, plan):
     book = load_workbook(read(meeting), read_only=True, data_only=True)
     try:
@@ -117,7 +130,7 @@ def ingest(meeting, bom, master, plan):
             if norm(head[i]) != v:
                 raise ValueError("Meeting header changed: " + v)
         meeting_rows = [
-            (i, dict(enumerate(r)))
+            (i, _meeting_row(r))
             for i, r in enumerate(rows, 3)
             if norm(r[1]) == "RUNNING" and r[11]
         ]
@@ -130,6 +143,9 @@ def ingest(meeting, bom, master, plan):
     ):
         raise ValueError("Check BOM and Master layout")
     return meeting_rows, b, t, binary(plan)
+
+
+PLAN_VERSIONS = {"A4": ("A4", "A4 NEW"), "A5": ("A5", "A5 -NEW")}
 
 
 def plans(sheets, start, end, known=None):
@@ -369,7 +385,7 @@ def report(
     for sheet, rs in masters.items():
         for i, r in rs[1:]:
             T[norm(r.get(6)), norm(r.get(7))].append((sheet, i, r))
-    groups = {"A4": ["A4", "A4 NEW"], "A5": ["A5", "A5 -NEW"]}
+    groups = PLAN_VERSIONS
     for k, v in active.items():
         if v not in groups[k] or v not in sheets:
             raise ValueError("Unknown active sheet")
@@ -670,16 +686,14 @@ def coverage_for_article(matches, bom_header, receipts, ordered_qty=None):
     BOM has no per-trim qty column, only YES/required flags - PO qty is the only per-article
     demand quantity. Cost if wrong: coverage may misreport for trims with non-1:1 consumption,
     but status is directionally correct. When ordered is missing/0 use presence marker 1.0."""
-    if len(matches) == 0:
+    if len(matches) != 1:
         return None
     required = {}
-    for z in matches:
-        for i in range(22, 323, 6):
-            if norm(z.get(i)) != "YES":
-                continue
-            name = str(bom_header.get(i) or "").strip()
-            if not name:
-                continue
+    for i in range(22, 323, 6):
+        if norm(matches[0].get(i)) != "YES":
+            continue
+        name = str(bom_header.get(i) or "").strip()
+        if name:
             required.setdefault(name, True)
     received_by_group = {}
     confirmed_by_group = {}
@@ -738,9 +752,39 @@ def week_month(value):
     return start.isoformat(), start.isoformat()[:7]
 
 
+def _plan_ranges(sheets, known):
+    """One date range per running buyer/order, across the full active plan."""
+    dated = list(plans(sheets, dt.date.min.isoformat(), dt.date.max.isoformat(), known))
+    populated = {(p["sheet"], p["date"]) for p in dated}
+    ranges = {}
+    for p in dated:
+        key = p["buyer"], p["order"]
+        if key not in known:
+            continue
+        day = p["date"]
+        versions = PLAN_VERSIONS.get(p["sheet"])
+        if versions and (versions[1], day) in populated:
+            continue
+        start, end = ranges.get(key, (day, day))
+        ranges[key] = min(start, day), max(end, day)
+    return ranges
+
+
+def _master_status(matches):
+    if len(matches) != 1:
+        return None
+    header, row = matches[0]
+    return {
+        stage: master_state(row.get(col))
+        if norm(header.get(col)).partition(".")[0] == f"{stage.upper()} TRIMS STATUS"
+        else "unknown"
+        for stage, col in (("sewing", 15), ("packing", 16))
+    }
+
+
 def articles(snapshot, receipts_by_article=None, as_of=None):
     as_of_date = as_of_ist(as_of)
-    meeting_rows, bom, masters, _plan = snapshot
+    meeting_rows, bom, masters, sheets = snapshot
     receipts_by_article = receipts_by_article or {}
     bom_header = bom[0][1] if len(bom) > 0 else {}
     mi = [12, 13, 14, 15, 16, 17]
@@ -751,8 +795,9 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
     T = defaultdict(list)
     for _sheet, rs in masters.items():
         for _i, z in rs[1:]:
-            T[(norm(z.get(6)), norm(z.get(7)))].append(z)
+            T[(norm(z.get(6)), norm(z.get(7)))].append((rs[0][1], z))
     running = [(_i, r) for _i, r in meeting_rows if norm(r.get(1)) == "RUNNING" and r.get(11)]
+    plan_ranges = _plan_ranges(sheets, {signature(r, (10, 11)) for _, r in running})
     counts = Counter(signature(r, mi) for _i, r in running)
 
     def num(v):
@@ -765,6 +810,7 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
         k = (norm(r.get(10)), norm(r.get(11)))
         matches = [z for z in B[k] if signature(z, bi) == signature(r, mi)]
         ts = T[k]
+        plan_start, plan_end = plan_ranges.get(k, (None, None))
         wh_qty = num(r.get(71))
         warnings = []
         if len(ts) != 1:
@@ -851,8 +897,9 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
         rows.append(
             {
                 "id": aid,
-                "buyer": r.get(10),
-                "po": r.get(11),
+                "tracker_key": "|".join((*k, aid)),
+                "buyer": k[0] if isinstance(r.get(10), (int, float)) else r.get(10),
+                "po": k[1] if isinstance(r.get(11), (int, float)) else r.get(11),
                 "design_no": r.get(12),
                 "design": r.get(13),
                 "product": r.get(14),
@@ -900,6 +947,10 @@ def articles(snapshot, receipts_by_article=None, as_of=None):
                 "bom_match": "missing" if len(matches) == 0 else "unique" if len(matches) == 1 else "ambiguous",
                 "bom_rows": len(matches),
                 "master_match": "unique" if len(ts) == 1 else "missing",
+                "master_status": _master_status(ts),
+                "plan_match": "matched" if plan_start else "missing",
+                "plan_start": plan_start,
+                "plan_end": plan_end,
                 "coverage": coverage,
                 "warnings": warnings,
             }

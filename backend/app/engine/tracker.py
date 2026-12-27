@@ -11,6 +11,8 @@ import datetime as dt
 import re
 from typing import Any
 
+from .trims import norm
+
 RULES: dict[str, Any] = {
     "ex_watch_days": 14,
     "ex_risk_days": 7,
@@ -228,7 +230,10 @@ def article_tracker(
     pp_date = _date(a.get("pp"))
     ex_overdue = bool(ageing.get("ex_overdue"))
     days_to_ex = (ex_date - today).days if ex_date else None
-    shipped_done = bool(ageing.get("shipped"))
+    shipped_done = bool(ageing.get("shipped")) or (
+        ordered is not None and ordered > 0 and shipped is not None and shipped >= ordered
+    )
+    ex_overdue = ex_overdue and not shipped_done
 
     # Expected progress from PP to EX.
     expected_pct: float | None = None
@@ -357,11 +362,11 @@ def article_tracker(
         alerts.append({"key": "no_master", "label": "No trims master match", "severity": "watch", "detail": "Order not found in trims master."})
 
     # Overall state: worst check, but a data gap (unknown) never hides a good status.
-    overall = _worst([c["state"] for c in checks.values()])
+    overall = "ok" if shipped_done else _worst([c["state"] for c in checks.values()])
     return {
         "state": overall,
         "checks": checks,
-        "alerts": alerts,
+        "alerts": [] if shipped_done else alerts,
         "ageing": {"pp_days": ageing.get("days"), "pp_bucket": ageing.get("bucket")},
     }
 
@@ -382,7 +387,7 @@ def enrich(
 
 
 def po_key(a: dict[str, Any]) -> str:
-    return f"{a.get('buyer') or ''}|{a.get('po') or ''}"
+    return f"{norm(a.get('buyer'))}|{norm(a.get('po'))}"
 
 
 def po_rollup(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -418,7 +423,7 @@ def po_rollup(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         b["states"].append(tr.get("state") or "ok")
         for alert in tr.get("alerts") or []:
             b["alerts"].append({
-                "key": f"{a.get('id')}|{alert['key']}",
+                "key": f"{a.get('tracker_key') or a.get('id')}|{alert['key']}",
                 "article_id": a.get("id"),
                 "po": a.get("po"),
                 "buyer": a.get("buyer"),
@@ -455,5 +460,5 @@ def po_rollup(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         b["breach"] = sum(1 for al in deduped if al["severity"] == "breach")
         b["watch"] = sum(1 for al in deduped if al["severity"] == "watch")
         out.append(b)
-    out.sort(key=lambda r: (r["ex"] is None, r["ex"] or "", r["po"] or ""))
+    out.sort(key=lambda r: (r["ex"] is None, r["ex"] or "", norm(r["po"])))
     return out
