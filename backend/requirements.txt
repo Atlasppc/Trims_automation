@@ -6,5 +6,6 @@ openpyxl
 python-docx
 pypdf
 pyxlsb
+python-calamine
 et_xmlfile
 pytest

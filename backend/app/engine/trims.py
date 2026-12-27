@@ -35,6 +35,11 @@ def age_bucket(days):
 from pyxlsb import open_workbook
 from openpyxl import load_workbook
 
+try:
+    from python_calamine import load_workbook as calamine_load_workbook
+except Exception:  # optional fast reader
+    calamine_load_workbook = None
+
 
 def norm(x):
     return (
@@ -87,7 +92,29 @@ def read(source):
     return io.BytesIO(source) if isinstance(source, bytes) else source
 
 
-def binary(file, names=None):
+def _calamine_rows(file, names=None):
+    if calamine_load_workbook is None:
+        raise RuntimeError("python-calamine is not installed")
+    wb = calamine_load_workbook(read(file))
+    wanted = {n.strip() for n in names} if names else None
+    sheets = {}
+    for name in wb.sheet_names:
+        n = str(name).strip()
+        if wanted and n not in wanted:
+            continue
+        sh = wb.get_sheet_by_name(name)
+        rows = []
+        for row_idx, row in enumerate(sh.iter_rows(), 1):
+            if not row:
+                continue
+            mapped = {i: v for i, v in enumerate(row) if v is not None and v != ""}
+            if mapped:
+                rows.append((row_idx, mapped))
+        sheets[n] = rows
+    return sheets
+
+
+def _binary_pyxlsb(file, names=None):
     sheets = {}
     with open_workbook(read(file)) as book:
         for j, n in enumerate(book.sheets, 1):
@@ -100,6 +127,25 @@ def binary(file, names=None):
                     if row
                 ]
     return sheets
+
+
+def binary(file, names=None):
+    try:
+        sheets = _binary_pyxlsb(file, names)
+        if not names or all(n in sheets for n in names):
+            return sheets
+    except Exception:
+        sheets = None
+    if calamine_load_workbook is not None:
+        try:
+            sheets2 = _calamine_rows(file, names)
+            if not names or all(n in sheets2 for n in names):
+                return sheets2
+        except Exception:
+            pass
+    if sheets is not None:
+        return sheets
+    return _binary_pyxlsb(file, names)
 
 
 def _meeting_row(values):
@@ -115,7 +161,7 @@ def _meeting_row(values):
     return row
 
 
-def ingest(meeting, bom, master, plan):
+def _ingest_openpyxl(meeting):
     book = load_workbook(read(meeting), read_only=True, data_only=True)
     try:
         rows = book["Sheet1"].iter_rows(values_only=True, max_col=160)
@@ -129,15 +175,58 @@ def ingest(meeting, bom, master, plan):
         ]:
             if norm(head[i]) != v:
                 raise ValueError("Meeting header changed: " + v)
-        meeting_rows = [
+        return [
             (i, _meeting_row(r))
             for i, r in enumerate(rows, 3)
-            if norm(r[1]) == "RUNNING" and r[11]
+            if len(r) > 11 and norm(r[1]) == "RUNNING" and r[11]
         ]
     finally:
         book.close()
-    b = binary(bom, ["BOM"])["BOM"]
+
+
+def _ingest_calamine(meeting):
+    if calamine_load_workbook is None:
+        raise RuntimeError("python-calamine is not installed")
+    wb = calamine_load_workbook(read(meeting))
+    sh = wb.get_sheet_by_name("Sheet1") if "Sheet1" in wb.sheet_names else wb.get_sheet_by_name(wb.sheet_names[0])
+    it = sh.iter_rows()
+    try:
+        next(it)  # title row
+        head = next(it)
+    except StopIteration as exc:
+        raise ValueError("Meeting file is empty or missing header rows") from exc
+    for i, v in [
+        (1, "CURRENT STATUS"),
+        (11, "ORDER NO"),
+        (17, "PO QTY"),
+        (71, "WH QTY"),
+    ]:
+        if norm(head[i] if i < len(head) else None) != v:
+            raise ValueError("Meeting header changed: " + v)
+    rows = []
+    for idx, r in enumerate(it, 3):
+        vals = r[:160] if len(r) > 160 else list(r) + [None] * (160 - len(r))
+        if len(vals) > 11 and norm(vals[1]) == "RUNNING" and vals[11]:
+            rows.append((idx, _meeting_row(vals)))
+    return rows
+
+
+def ingest(meeting, bom, master, plan):
+    try:
+        meeting_rows = _ingest_openpyxl(meeting)
+    except Exception as err:
+        try:
+            meeting_rows = _ingest_calamine(meeting)
+        except Exception:
+            raise err
+    b = binary(bom, ["BOM"]).get("BOM")
     t = binary(master, ["Master", "completed2"])
+    if b is None:
+        raise ValueError("BOM workbook missing 'BOM' sheet")
+    if "Master" not in t:
+        raise ValueError("Master workbook missing 'Master' sheet")
+    if len(b) < 2 or len(t["Master"]) < 1:
+        raise ValueError("Check BOM and Master layout")
     if "COMMIT" not in norm(b[1][1].get(15)) or "COMMIT" not in norm(
         t["Master"][0][1].get(11)
     ):
